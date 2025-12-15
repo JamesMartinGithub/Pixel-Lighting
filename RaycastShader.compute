@@ -1,0 +1,83 @@
+#pragma kernel CSMain
+
+RWTexture2D<float3> Result;
+float4 Origin;
+Buffer<float4> Lights;
+Buffer<float4> Lines;
+bool CheckLines = false;
+// Pixel size = 0.125
+
+[numthreads(8,8,1)]
+void CSMain (uint3 id : SV_DispatchThreadID)
+{
+    float3 colour = float3(0.0, 0.0, 0.0);
+    float2 pp = float2(Origin.x + (0.125 * id.x), Origin.y + (0.125 * id.y)); //PixelPos
+    
+    uint boxNum;
+    Lines.GetDimensions(boxNum);
+    uint lightNum;
+    Lights.GetDimensions(lightNum);
+
+    for (uint l = 0; l < lightNum; l += 3)
+    {
+        float4 lightPos = Lights.Load(l); // lightPos.z = range  lightPos.w = falloff
+        float4 lightCol = Lights.Load(l + 1);
+        float4 lightArc = Lights.Load(l + 2); // lightArc.z = arc
+        
+        int intersection = 1;
+        if (CheckLines)
+        {
+            for (uint b = 0; b < boxNum; b += 2)
+            {
+                float4 v12 = Lines.Load(b);
+                float4 v23 = Lines.Load(b + 1);
+        
+                // Calculate ray-edge intersections
+                float d1 = ((pp.x - lightPos.x) * (v12.y - v12.w) - (pp.y - lightPos.y) * (v12.x - v12.z));
+                int t1 = abs(floor(((pp.x - v12.x) * (v12.y - v12.w) - (pp.y - v12.y) * (v12.x - v12.z)) / d1));
+                int u1 = abs(floor(-(((pp.x - lightPos.x) * (pp.y - v12.y) - (pp.y - lightPos.y) * (pp.x - v12.x)) / d1)));
+                float d2 = ((pp.x - lightPos.x) * (v23.y - v23.w) - (pp.y - lightPos.y) * (v23.x - v23.z));
+                int t2 = abs(floor(((pp.x - v23.x) * (v23.y - v23.w) - (pp.y - v23.y) * (v23.x - v23.z)) / d2));
+                int u2 = abs(floor(-(((pp.x - lightPos.x) * (pp.y - v23.y) - (pp.y - lightPos.y) * (pp.x - v23.x)) / d2)));
+                float d3 = ((pp.x - lightPos.x) * (v12.w - v23.y) - (pp.y - lightPos.y) * (v12.z - v23.x));
+                int t3 = abs(floor(((pp.x - v12.z) * (v12.w - v23.y) - (pp.y - v12.w) * (v12.z - v23.x)) / d3));
+                int u3 = abs(floor(-(((pp.x - lightPos.x) * (pp.y - v12.w) - (pp.y - lightPos.y) * (pp.x - v12.z)) / d3)));
+                float d4 = ((pp.x - lightPos.x) * (v12.y - v23.w) - (pp.y - lightPos.y) * (v12.x - v23.z));
+                float t4 = abs(floor(((pp.x - v12.x) * (v12.y - v23.w) - (pp.y - v12.y) * (v12.x - v23.z)) / d4));
+                int u4 = abs(floor(-(((pp.x - lightPos.x) * (pp.y - v12.y) - (pp.y - lightPos.y) * (pp.x - v12.x)) / d4)));
+            
+                // Only apply box intersection calculations if the light is outside the box
+                if (!(lightPos.x < v23.x && lightPos.x > v12.x && lightPos.y < v12.y && lightPos.y > v23.y))
+                {
+                    // If any t and u pair are both 0 then intersection becomes 0
+                    if ((t1 == 0 && u1 == 0) || (t2 == 0 && u2 == 0) || (t3 == 0 && u3 == 0) || (t4 == 0 && u4 == 0))
+                    {
+                        intersection = 0;
+                    }
+                }
+            }
+        }
+        
+        // Check if pixel is within light arc
+        float2 ray = float2(pp.x - lightPos.x, pp.y - lightPos.y);
+        float dotArc = dot(ray / length(ray), lightArc.xy) + 1;
+        if (2 - dotArc > lightArc.z)
+        {
+            intersection = 0;
+        }
+        // If intersection = 0 then intersecting, else intersection = 1
+        float distSquared = (lightPos.x - pp.x) * (lightPos.x - pp.x) + (lightPos.y - pp.y) * (lightPos.y - pp.y);
+        float dist = sqrt(distSquared);
+        // Calculate brightness from falloff and intersection
+        float brightness = clamp((lightPos.z / (1 + (lightPos.w * dist) + (lightPos.w * (1 + distSquared)))) - 0.01, 0, 1) * intersection;
+        // Apply range cutoff
+        if (dist > lightPos.z)
+        {
+            brightness = 0;
+        }
+        // Apply colour
+        colour += float3(brightness * lightCol.r, brightness * lightCol.g, brightness * lightCol.b);
+    }
+    
+    Result[id.xy] = float3(clamp(colour.r, 0, 1), clamp(colour.g, 0, 1), clamp(colour.b, 0, 1));
+}
