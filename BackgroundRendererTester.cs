@@ -3,6 +3,7 @@ using UnityEngine;
 [RequireComponent(typeof(BackgroundRenderer))]
 public class BackgroundRendererTester : MonoBehaviour {
 
+    public MeshRenderer[] meshRenderers;
     public PixelLight pixelLight;
     public BoxCollider2D boxCollider;
     public bool addStaticLight;
@@ -15,6 +16,10 @@ public class BackgroundRendererTester : MonoBehaviour {
 
     private void Start() {
         bgRend = GetComponent<BackgroundRenderer>();
+        // Register mesh renderers
+        foreach (MeshRenderer rend in meshRenderers) {
+            bgRend.RegisterMeshRenderer(new Vector2(rend.transform.position.x, rend.transform.position.y), rend);
+        }
     }
 
     void Update() {
